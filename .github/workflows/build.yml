@@ -1,0 +1,50 @@
+# Dullo Type: Android keyboard with British English grammar fixing
+# Package com.dullo.type | Android 8.0+ (minSdk 26, targetSdk 34)
+# Built with Java 17, Gradle 8.9, Android Gradle Plugin 8.7.3
+name: Build APK
+on: [push, workflow_dispatch]
+env:
+  APP_NAME: "Dullo Type"
+  APP_VERSION: "1.2"
+  VERSION_CODE: "2"   # raise by 1 for each new release
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the DulloType project
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do echo "Unzipping $z"; unzip -oq "$z" -d unpacked; done
+          settings=$(find . -name settings.gradle -not -path '*/__MACOSX/*' | sort -r | head -n 1)
+          if [ -z "$settings" ]; then
+            echo "::error::No project found. Upload DulloType.zip to the main page of the repo."
+            exit 1
+          fi
+          dir=$(dirname "$settings")
+          for f in build.gradle app/build.gradle app/src/main/AndroidManifest.xml; do
+            if [ ! -f "$dir/$f" ]; then echo "::error::Missing file: $f"; exit 1; fi
+          done
+          echo "PROJECT=$dir" >> "$GITHUB_ENV"
+      - name: Set app name and version
+        run: |
+          sed -i "s/versionName '[^']*'/versionName '$APP_VERSION'/; s/versionCode [0-9]*/versionCode $VERSION_CODE/" "$PROJECT/app/build.gradle"
+          sed -i "s/android:label=\"[^\"]*\"/android:label=\"$APP_NAME\"/g" "$PROJECT/app/src/main/AndroidManifest.xml"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Accept Android licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Build
+        run: |
+          cd "$PROJECT"
+          gradle assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build-log.txt"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/DulloType-v$APP_VERSION.apk"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with: { name: "DulloType-v${{ env.APP_VERSION }}", path: "DulloType-v${{ env.APP_VERSION }}.apk", if-no-files-found: error }
+      - name: Save the log if the build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: build-log, path: build-log.txt, if-no-files-found: ignore }
